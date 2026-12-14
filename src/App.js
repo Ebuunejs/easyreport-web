@@ -1,6 +1,6 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { ThemeProvider, createTheme } from '@mui/material';
+import { Alert, ThemeProvider, createTheme } from '@mui/material';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout/Layout';
 import Login from './pages/Login';
@@ -81,6 +81,16 @@ const App = () => {
               }
             >
               <Route index element={<RoleDashboard />} />
+              <Route path="customers" element={
+                <PrivateRoute roles={['admin', 'manager']}>
+                  <Alert severity="info">Die Kundenverwaltung ist noch nicht verfügbar.</Alert>
+                </PrivateRoute>
+              } />
+              <Route path="invoices" element={
+                <PrivateRoute roles={['admin', 'manager']}>
+                  <Alert severity="info">Die Rechnungsverwaltung ist noch nicht verfügbar.</Alert>
+                </PrivateRoute>
+              } />
               <Route path="organization" element={<OrganizationManagement />} />
               <Route path="employees" element={<Employees />} />
               <Route path="employees/:id" element={<EmployeeDetail />} />

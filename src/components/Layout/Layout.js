@@ -26,6 +26,8 @@ import {
 import {
   Menu as MenuIcon,
   Dashboard as DashboardIcon,
+  Contacts as ContactsIcon,
+  ReceiptLong as ReceiptLongIcon,
   People as PeopleIcon,
   AccessTime as AccessTimeIcon,
   Description as DescriptionIcon,
@@ -74,6 +76,8 @@ const getRoleColor = (role) => {
 
 const menuItems = [
   { text: 'Dashboard', icon: <DashboardIcon />, roles:['admin', 'manager', 'chief', 'subcontractor'], path: '/' },
+  { text: 'Kunden', icon: <ContactsIcon />, roles:['admin', 'manager'], path: '/customers' },
+  { text: 'Rechnungen', icon: <ReceiptLongIcon />, roles:['admin', 'manager'], path: '/invoices' },
   { text: 'Firmen', icon: <BusinessIcon />,  roles:['admin', 'manager'], path: '/companies' },
   { text: 'Organisationen', icon: <BusinessIcon />, roles:['admin', 'manager'], path: '/organization' },
   { text: 'Projekte', icon: <BusinessIcon />, roles:['subcontractor'], path: '/subcontractor-projects' },
