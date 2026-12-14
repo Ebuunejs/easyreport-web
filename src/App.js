@@ -6,6 +6,7 @@ import Layout from './components/Layout/Layout';
 import Login from './pages/Login';
 import RegisterCompany from './pages/RegisterCompany';
 import Dashboard from './pages/Dashboard';
+import Customers from './pages/Customers';
 import ManagerDashboard from './pages/ManagerDashboard';
 import Employees from './pages/Employees';
 import EmployeeDetail from './pages/EmployeeDetail';
@@ -83,7 +84,7 @@ const App = () => {
               <Route index element={<RoleDashboard />} />
               <Route path="customers" element={
                 <PrivateRoute roles={['admin', 'manager']}>
-                  <Alert severity="info">Die Kundenverwaltung ist noch nicht verfügbar.</Alert>
+                  <Customers />
                 </PrivateRoute>
               } />
               <Route path="invoices" element={
