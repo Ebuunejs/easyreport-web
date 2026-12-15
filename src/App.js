@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
-import { Alert, ThemeProvider, createTheme } from '@mui/material';
+import { ThemeProvider, createTheme } from '@mui/material';
+import Invoices from './pages/Invoices';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import Layout from './components/Layout/Layout';
 import Login from './pages/Login';
@@ -89,7 +90,7 @@ const App = () => {
               } />
               <Route path="invoices" element={
                 <PrivateRoute roles={['admin', 'manager']}>
-                  <Alert severity="info">Die Rechnungsverwaltung ist noch nicht verfügbar.</Alert>
+                  <Invoices />
                 </PrivateRoute>
               } />
               <Route path="organization" element={<OrganizationManagement />} />

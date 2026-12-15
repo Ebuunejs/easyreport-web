@@ -1,0 +1,209 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Alert, Autocomplete, Box, Button, Chip, Dialog, DialogActions, DialogContent,
+  DialogTitle, IconButton, InputAdornment, LinearProgress, Paper, Stack, Tab,
+  Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography
+} from '@mui/material';
+import Add from '@mui/icons-material/Add';
+import DeleteOutline from '@mui/icons-material/DeleteOutline';
+import Search from '@mui/icons-material/Search';
+import { addDays, format } from 'date-fns';
+import api from '../api/axios';
+
+const labels = { draft: 'Entwurf', open: 'Offen', partial: 'Teilbezahlt', paid: 'Bezahlt', late: 'Überfällig' };
+const colors = { draft: 'default', open: 'info', partial: 'warning', paid: 'success', late: 'error' };
+const iso = date => format(date, 'yyyy-MM-dd');
+const dateText = date => date.split('-').reverse().join('.');
+const money = cents => (cents / 100).toLocaleString('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const cents = value => Math.round(Number(value) * 100);
+const lineTotal = item => Math.floor((cents(item.quantity) * cents(item.price) + 50) / 100);
+const late = row => ['open', 'partial'].includes(row.status) && row.due_on < iso(new Date());
+const blank = { description: '', quantity: 1, price: '' };
+
+export function filterInvoices(rows, tab, query) {
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  return rows.filter(row => {
+    if (tab === 'late' ? !late(row) : tab !== 'all' && row.status !== tab) return false;
+    const text = [row.number, row.customer_name, row.title, labels[row.status], dateText(row.issued_on),
+      dateText(row.due_on), money(row.net_cents), money(row.gross_cents), ...row.items.map(i => i.description)]
+      .join(' ').toLowerCase();
+    return terms.every(term => text.includes(term));
+  });
+}
+
+function InvoiceDialog({ row, customers, close, saved }) {
+  const [form, setForm] = useState(() => row ? {
+    ...row, vat: row.vat_basis_points / 100,
+    items: row.items.map(i => ({ ...i, price: i.price_cents / 100 }))
+  } : {
+    issued_on: iso(new Date()), due_on: iso(addDays(new Date(), 30)), title: '',
+    vat: 8.1, items: [blank], status: 'draft'
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const editable = form.status === 'draft';
+  const net = form.items.reduce((sum, item) => sum + lineTotal(item), 0);
+  const tax = Math.round(net * cents(form.vat) / 10000);
+  const change = patch => setForm({ ...form, ...patch, dirty: true });
+  const options = row ? [{ id: row.customer_id, company_name: row.customer_name },
+    ...customers.filter(c => c.id !== row.customer_id)] : customers;
+  const field = (key, label, type = 'text', limits = {}, item = form, index) => (
+    <TextField fullWidth size="small" disabled={!editable || busy} type={type} label={label}
+      required={key !== 'title'} value={item[key] ?? ''} inputProps={limits} InputLabelProps={{ shrink: true }}
+      onChange={e => {
+        const patch = { [key]: e.target.value };
+        if (index === undefined) change(patch);
+        else change({ items: form.items.map((line, n) => n === index ? { ...line, ...patch } : line) });
+      }} />
+  );
+
+  async function save(status) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const payload = {
+        customer_id: form.customer_id, issued_on: form.issued_on, due_on: form.due_on,
+        title: form.title, vat_basis_points: cents(form.vat),
+        items: form.items.map(i => ({ description: i.description.trim(), quantity: Number(i.quantity), price_cents: cents(i.price) }))
+      };
+      const url = '/invoices/' + row?.id;
+      const result = status ? await api.patch(url, { status })
+        : row ? await api.put(url, payload) : await api.post('/invoices', payload);
+      saved(result.data);
+    } catch (e) {
+      setError(e.response?.status === 409 ? 'Der Status hat sich geändert. Bitte die Seite neu laden.'
+        : 'Speichern fehlgeschlagen. Bitte Kunde, Datum und Positionen prüfen.');
+      setBusy(false);
+    }
+  }
+
+  return <Dialog open fullWidth maxWidth="md" onClose={busy ? undefined : close}>
+    <DialogTitle>{row ? row.number + ' · ' + labels[row.status] : 'Neue Rechnung'}</DialogTitle>
+    <Box component="form" sx={{ overflow: 'auto' }} onSubmit={e => { e.preventDefault(); if (editable) save(); }}>
+      <DialogContent dividers>
+        <Stack spacing={3}>
+          {editable && !customers.length && <Alert severity="info">Bitte zuerst unter „Kunden“ einen Kunden anlegen.</Alert>}
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            <Autocomplete fullWidth size="small" options={options} disabled={!editable || busy}
+              value={options.find(c => c.id === form.customer_id) || null}
+              getOptionLabel={c => c.company_name} getOptionKey={c => c.id}
+              onChange={(_, c) => change({ customer_id: c?.id })}
+              renderInput={params => <TextField {...params} required label="Kunde" />} />
+            {field('title', 'Titel (optional)', 'text', { maxLength: 255 })}
+          </Stack>
+          <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
+            {field('issued_on', 'Rechnungsdatum', 'date')}
+            {field('due_on', 'Fällig bis', 'date', { min: form.issued_on })}
+            {field('vat', 'MWST (%)', 'number', { min: 0, max: 100, step: 0.01 })}
+          </Stack>
+          <Typography variant="h6">Positionen</Typography>
+          {form.items.map((item, index) => <Box key={index} sx={{ display: 'grid', alignItems: 'center', gap: 1,
+            gridTemplateColumns: { xs: '1fr 1fr auto', md: '1fr 100px 155px 130px 40px' } }}>
+            <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
+              {field('description', 'Beschreibung', 'text', { maxLength: 1000, pattern: '.*\\S.*' }, item, index)}
+            </Box>
+            {field('quantity', 'Menge', 'number', { min: 0.01, max: 100000, step: 0.01 }, item, index)}
+            {field('price', 'Einzelpreis (CHF)', 'number', { min: 0, max: 1000000, step: 0.01 }, item, index)}
+            <Typography align="right">{money(lineTotal(item))}</Typography>
+            {editable && <IconButton aria-label="Position entfernen" disabled={busy || form.items.length === 1}
+              onClick={() => change({ items: form.items.filter((_, n) => n !== index) })}><DeleteOutline /></IconButton>}
+          </Box>)}
+          {editable && <Button sx={{ alignSelf: 'start' }} disabled={busy || form.items.length >= 100}
+            startIcon={<Add />} onClick={() => change({ items: [...form.items, blank] })}>Position hinzufügen</Button>}
+          <Box sx={{ alignSelf: 'end', width: '100%', maxWidth: 320, fontVariantNumeric: 'tabular-nums' }}>
+            {[['Netto', net], ['MWST', tax], ['Total CHF', net + tax]].map(([name, value], i) =>
+              <Stack key={name} direction="row" justifyContent="space-between" sx={{ py: 0.6,
+                borderTop: i === 2 ? 1 : 0, borderColor: 'divider', fontWeight: i === 2 ? 700 : 400 }}>
+                <span>{name}</span><span>{money(value)}</span>
+              </Stack>)}
+          </Box>
+          {error && <Alert severity="error">{error}</Alert>}
+        </Stack>
+      </DialogContent>
+      <DialogActions sx={{ flexWrap: 'wrap', gap: 1, p: 2 }}>
+        <Button disabled={busy} onClick={close}>{editable ? 'Abbrechen' : 'Schliessen'}</Button>
+        {row && editable && !form.dirty &&
+          <Button disabled={busy} onClick={() => save('open')}>Als gestellt markieren</Button>}
+        {form.status === 'open' && <Button disabled={busy} onClick={() => save('partial')}>Teilbezahlt</Button>}
+        {['open', 'partial'].includes(form.status) && <Button variant="contained" disabled={busy} onClick={() => save('paid')}>Als bezahlt markieren</Button>}
+        {editable && <Button type="submit" variant="contained" disabled={busy || !form.customer_id}>Entwurf speichern</Button>}
+      </DialogActions>
+    </Box>
+  </Dialog>;
+}
+
+export default function Invoices() {
+  const [rows, setRows] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [tab, setTab] = useState('all');
+  const [query, setQuery] = useState('');
+  const [dialog, setDialog] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  async function load() {
+    setFailed(false);
+    setLoading(true);
+    try {
+      const [invoices, clients] = await Promise.all([api.get('/invoices'), api.get('/customers')]);
+      setRows(invoices.data);
+      setCustomers(clients.data);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+  useEffect(() => { load(); }, []);
+  const visible = filterInvoices(rows, tab, query);
+  function saved(record) {
+    setRows(current => [record, ...current.filter(r => r.id !== record.id)]
+      .sort((a, b) => b.issued_on.localeCompare(a.issued_on) || b.id - a.id));
+    if (!dialog.row) { setTab('all'); setQuery(''); }
+    setDialog(null);
+  }
+  return <Stack spacing={3} sx={{ minWidth: 0 }}>
+    <Stack direction="row" justifyContent="space-between" alignItems="center">
+      <Typography variant="h5" fontWeight={600}>Rechnungen</Typography>
+      <Button variant="contained" color="success" startIcon={<Add />} disabled={loading || failed}
+        onClick={() => setDialog({})}>Neue Rechnung</Button>
+    </Stack>
+    <Paper variant="outlined">
+      <Stack direction={{ xs: 'column-reverse', lg: 'row' }} justifyContent="space-between" gap={2} sx={{ p: 2 }}>
+        <Tabs variant="scrollable" allowScrollButtonsMobile value={tab} onChange={(_, value) => setTab(value)}>
+          {Object.entries({ all: 'Alle', ...labels, draft: 'Entwürfe' }).map(([value, label]) =>
+            <Tab key={value} value={value} label={label} sx={{ textTransform: 'none' }} />)}
+        </Tabs>
+        <TextField type="search" size="small" label="Rechnungen suchen" placeholder="Nummer, Kunde, Titel …"
+          value={query} onChange={e => setQuery(e.target.value)}
+          InputProps={{ startAdornment: <InputAdornment position="start"><Search /></InputAdornment> }} />
+      </Stack>
+      {loading ? <LinearProgress /> : failed ? <Alert severity="error" action={<Button onClick={load}>Erneut laden</Button>}>
+        Rechnungen konnten nicht geladen werden.</Alert> :
+        <TableContainer>
+          <Table size="small" sx={{ '& th': { fontWeight: 600 }, '& td, & th': { whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' },
+            '& tbody tr:nth-of-type(odd)': { bgcolor: 'action.hover' } }}>
+            <TableHead><TableRow>
+              {['Datum ↓', 'Nr.', 'Status', 'Fällig bis', 'Kunde', 'Titel', 'Netto CHF', 'Brutto CHF'].map((name, i) =>
+                <TableCell key={name} align={i >= 6 ? 'right' : 'left'}>{name}</TableCell>)}
+            </TableRow></TableHead>
+            <TableBody>
+              {visible.map(r => <TableRow hover key={r.id} onClick={() => setDialog({ row: r })} sx={{ cursor: 'pointer' }}>
+                <TableCell>{dateText(r.issued_on)}</TableCell>
+                <TableCell><Button sx={{ p: 0 }} onClick={() => setDialog({ row: r })}>{r.number}</Button></TableCell>
+                <TableCell><Chip size="small" color={colors[r.status]} label={labels[r.status]} /></TableCell>
+                <TableCell>{dateText(r.due_on)} {late(r) && <Chip size="small" color="error" label="Überfällig" />}</TableCell>
+                <TableCell>{r.customer_name}</TableCell><TableCell>{r.title}</TableCell>
+                <TableCell align="right">{money(r.net_cents)}</TableCell>
+                <TableCell align="right" sx={{ fontWeight: 600 }}>{money(r.gross_cents)}</TableCell>
+              </TableRow>)}
+              {!visible.length && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+                {rows.length ? 'Keine passenden Rechnungen gefunden.' : 'Noch keine Rechnungen vorhanden.'}
+              </TableCell></TableRow>}
+            </TableBody>
+          </Table>
+        </TableContainer>}
+    </Paper>
+    {dialog && <InvoiceDialog row={dialog.row} customers={customers} close={() => setDialog(null)} saved={saved} />}
+  </Stack>;
+}

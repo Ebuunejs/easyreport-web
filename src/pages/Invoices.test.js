@@ -1,0 +1,36 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import Invoices, { filterInvoices } from './Invoices';
+import api from '../api/axios';
+
+jest.mock('../api/axios', () => ({ get: jest.fn(), post: jest.fn() }));
+
+const row = { id: 1, number: 'RE-00001', customer_name: 'Muster AG', customer_id: 4,
+  status: 'draft', issued_on: '2025-01-01', due_on: '2025-01-31', items: [],
+  net_cents: 10000, gross_cents: 10810 };
+
+test('combines search terms and excludes drafts and paid invoices from overdue', () => {
+  const open = { ...row, status: 'open' };
+  const rows = [row, open, { ...row, status: 'paid' }];
+  expect(filterInvoices(rows, 'draft', 'muster RE-00001')).toEqual([row]);
+  expect(filterInvoices(rows, 'late', '')).toEqual([open]);
+  expect(filterInvoices(rows, 'all', 'other')).toEqual([]);
+});
+
+test('creates a draft from a customer and a line item', async () => {
+  api.get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [{ id: 4, company_name: 'Muster AG' }] });
+  api.post.mockResolvedValue({ data: row });
+  render(<Invoices />);
+  await screen.findByText(/Noch keine/);
+  fireEvent.click(screen.getByText('Neue Rechnung'));
+  fireEvent.mouseDown(screen.getByRole('combobox'));
+  fireEvent.click(await screen.findByRole('option'));
+  fireEvent.change(screen.getByLabelText(/Beschreibung/), { target: { value: 'Montage' } });
+  fireEvent.change(screen.getByLabelText(/Einzelpreis/), { target: { value: '100' } });
+  expect(screen.getByText('108.10')).toBeTruthy();
+  fireEvent.click(screen.getByText('Entwurf speichern'));
+  await waitFor(() => expect(api.post).toHaveBeenCalledWith('/invoices', expect.objectContaining({
+    customer_id: 4, vat_basis_points: 810, items: [{ description: 'Montage', price_cents: 10000, quantity: 1 }]
+  })));
+  await screen.findByText('RE-00001');
+});
