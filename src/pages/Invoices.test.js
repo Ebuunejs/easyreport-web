@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import Invoices, { filterInvoices } from './Invoices';
 import api from '../api/axios';
 
-jest.mock('../api/axios', () => ({ get: jest.fn(), post: jest.fn() }));
+jest.mock('../api/axios', () => ({ get: jest.fn(), post: jest.fn(), delete: jest.fn() }));
 
 const row = { id: 1, number: 'RE-00001', customer_name: 'Muster AG', customer_id: 4,
   status: 'draft', issued_on: '2025-01-01', due_on: '2025-01-31', items: [],
@@ -33,4 +33,23 @@ test('creates a draft from a customer and a line item', async () => {
     customer_id: 4, vat_basis_points: 810, items: [{ description: 'Montage', price_cents: 10000, quantity: 1 }]
   })));
   await screen.findByText('RE-00001');
+});
+
+test('previews an invoice and removes the draft only after confirmation', async () => {
+  api.get.mockResolvedValueOnce({ data: [{ ...row, vat_basis_points: 810,
+    items: [{ description: 'Montage', quantity: 1, price_cents: 10000 }] }] })
+    .mockResolvedValueOnce({ data: [] });
+  api.delete.mockResolvedValue({});
+  render(<Invoices />);
+  const actions = () => screen.findByRole('button', { name: 'Aktionen für RE-00001' });
+  fireEvent.click(await actions());
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Vorschau' }));
+  await screen.findByText('Montage');
+  fireEvent.click(screen.getByText('Schliessen'));
+  fireEvent.click(await actions());
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Löschen' }));
+  expect(api.delete).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole('button', { name: 'Löschen' }));
+  await screen.findByText(/Noch keine/);
+  expect(api.delete).toHaveBeenCalledWith('/invoices/1');
 });

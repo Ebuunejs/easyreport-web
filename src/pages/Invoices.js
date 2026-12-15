@@ -5,6 +5,8 @@ import {
   Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Tabs, TextField, Typography
 } from '@mui/material';
 import Add from '@mui/icons-material/Add';
+import ArrowDropDown from '@mui/icons-material/ArrowDropDown';
+import { Menu, MenuItem } from '@mui/material';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import Search from '@mui/icons-material/Search';
 import { addDays, format } from 'date-fns';
@@ -133,12 +135,83 @@ function InvoiceDialog({ row, customers, close, saved }) {
   </Dialog>;
 }
 
+function Preview({ row, close }) {
+  return <Dialog open fullWidth maxWidth="md" onClose={close}>
+    <DialogTitle>Vorschau · {labels[row.status]}</DialogTitle>
+    <DialogContent dividers>
+      <Stack spacing={2} sx={{ p: { sm: 3 }, fontVariantNumeric: 'tabular-nums' }}>
+        <Typography variant="h5" fontWeight={700}>Rechnung {row.number}</Typography>
+        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between">
+          <Typography fontWeight={600}>{row.customer_name}</Typography>
+          <Box>Rechnungsdatum {dateText(row.issued_on)}<br />Fällig bis {dateText(row.due_on)}</Box>
+        </Stack>
+        {row.title && <Typography variant="h6">{row.title}</Typography>}
+        <TableContainer>
+          <Table size="small">
+            <TableHead><TableRow>
+              <TableCell>Beschreibung</TableCell><TableCell align="right">Menge</TableCell>
+              <TableCell align="right">Einzelpreis</TableCell><TableCell align="right">Betrag CHF</TableCell>
+            </TableRow></TableHead>
+            <TableBody>
+              {row.items.map((item, index) => <TableRow key={index}>
+                <TableCell sx={{ overflowWrap: 'anywhere' }}>{item.description}</TableCell>
+                <TableCell align="right">{item.quantity}</TableCell>
+                <TableCell align="right">{money(item.price_cents)}</TableCell>
+                <TableCell align="right">{money(lineTotal({ quantity: item.quantity, price: item.price_cents / 100 }))}</TableCell>
+              </TableRow>)}
+            </TableBody>
+          </Table>
+        </TableContainer>
+        <Stack alignItems="flex-end" spacing={1}>
+          <span>Netto CHF {money(row.net_cents)}</span>
+          <span>MWST ({row.vat_basis_points / 100} %) CHF {money(row.gross_cents - row.net_cents)}</span>
+          <Typography variant="h6">Total CHF {money(row.gross_cents)}</Typography>
+        </Stack>
+      </Stack>
+    </DialogContent>
+    <DialogActions><Button onClick={close}>Schliessen</Button></DialogActions>
+  </Dialog>;
+}
+
+function DeleteDraft({ row, close, removed }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function remove() {
+    setBusy(true);
+    try {
+      await api.delete('/invoices/' + row.id);
+      removed(row.id);
+    } catch (e) {
+      setError(e.response?.status === 409 ? 'Nur Entwürfe können gelöscht werden. Bitte die Liste neu laden.'
+        : 'Der Entwurf konnte nicht gelöscht werden.');
+      setBusy(false);
+    }
+  }
+  return <Dialog open onClose={busy ? undefined : close}>
+    <DialogTitle>Entwurf löschen?</DialogTitle>
+    <DialogContent>
+      Rechnung {row.number} für {row.customer_name} über CHF {money(row.gross_cents)} aus der Liste entfernen?
+      {error && <Alert severity="error">{error}</Alert>}
+    </DialogContent>
+    <DialogActions>
+      <Button disabled={busy} onClick={close}>Abbrechen</Button>
+      <Button disabled={busy} color="error" variant="contained" onClick={remove}>Löschen</Button>
+    </DialogActions>
+  </Dialog>;
+}
+
 export default function Invoices() {
   const [rows, setRows] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [tab, setTab] = useState('all');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const close = () => setDialog(null);
+  function selectAction(action) {
+    setDialog({ action, row: menu.row });
+    setMenu(null);
+  }
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   async function load() {
@@ -186,6 +259,7 @@ export default function Invoices() {
             <TableHead><TableRow>
               {['Datum ↓', 'Nr.', 'Status', 'Fällig bis', 'Kunde', 'Titel', 'Netto CHF', 'Brutto CHF'].map((name, i) =>
                 <TableCell key={name} align={i >= 6 ? 'right' : 'left'}>{name}</TableCell>)}
+              <TableCell align="right">Aktionen</TableCell>
             </TableRow></TableHead>
             <TableBody>
               {visible.map(r => <TableRow hover key={r.id} onClick={() => setDialog({ row: r })} sx={{ cursor: 'pointer' }}>
@@ -196,14 +270,32 @@ export default function Invoices() {
                 <TableCell>{r.customer_name}</TableCell><TableCell>{r.title}</TableCell>
                 <TableCell align="right">{money(r.net_cents)}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600 }}>{money(r.gross_cents)}</TableCell>
+                <TableCell align="right">
+                  <Button size="small" variant="outlined" aria-haspopup="menu" aria-label={'Aktionen für ' + r.number}
+                    endIcon={<ArrowDropDown />} onClick={event => {
+                      event.stopPropagation();
+                      setMenu({ anchor: event.currentTarget, row: r });
+                    }}>Aktionen</Button>
+                </TableCell>
               </TableRow>)}
-              {!visible.length && <TableRow><TableCell colSpan={8} align="center" sx={{ py: 6 }}>
+              {!visible.length && <TableRow><TableCell colSpan={9} align="center" sx={{ py: 6 }}>
                 {rows.length ? 'Keine passenden Rechnungen gefunden.' : 'Noch keine Rechnungen vorhanden.'}
               </TableCell></TableRow>}
             </TableBody>
           </Table>
         </TableContainer>}
     </Paper>
-    {dialog && <InvoiceDialog row={dialog.row} customers={customers} close={() => setDialog(null)} saved={saved} />}
+    <Menu open={!!menu} anchorEl={menu?.anchor} onClose={() => setMenu(null)}>
+      <MenuItem onClick={() => selectAction('preview')}>Vorschau</MenuItem>
+      <MenuItem disabled={menu?.row.status !== 'draft'} onClick={() => selectAction('edit')}>Bearbeiten</MenuItem>
+      <MenuItem disabled={menu?.row.status !== 'draft'} sx={{ color: 'error.main' }}
+        onClick={() => selectAction('delete')}>Löschen</MenuItem>
+    </Menu>
+    {dialog && (dialog.action === 'preview' ? <Preview row={dialog.row} close={close} />
+      : dialog.action === 'delete' ? <DeleteDraft row={dialog.row} close={close} removed={id => {
+        setRows(current => current.filter(r => r.id !== id));
+        close();
+      }} />
+      : <InvoiceDialog row={dialog.row} customers={customers} close={close} saved={saved} />)}
   </Stack>;
 }
