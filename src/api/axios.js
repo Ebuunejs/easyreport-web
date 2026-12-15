@@ -85,21 +85,7 @@ api.interceptors.request.use(
             const token = localStorage.getItem('user-token');
             if (token) {
                 config.headers.Authorization = `Bearer ${token}`;
-                console.log('Token added to request:', token.substring(0, 20) + '...');
-                console.log('Request URL:', config.url);
-                console.log('Request headers:', config.headers);
-                
-                // Debug: Überprüfe, ob der Token korrekt formatiert ist
-                if (!token.includes('|')) {
-                    console.error('Token-Format ist möglicherweise falsch:', token);
-                }
-            } else {
-                console.warn('No token found for request to:', config.url);
-                console.warn('Available localStorage keys:', Object.keys(localStorage));
-                console.warn('localStorage content:', localStorage);
             }
-        } else {
-            console.log('Öffentliche Route oder Login - kein Token hinzugefügt:', config.url);
         }
         return config;
     },

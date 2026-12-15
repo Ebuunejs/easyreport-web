@@ -137,11 +137,11 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
       </DialogContent>
       <DialogActions sx={{ flexWrap: 'wrap', gap: 1, p: 2 }}>
         <Button disabled={busy} onClick={close}>{editable ? 'Abbrechen' : 'Schliessen'}</Button>
-        {row && editable && !form.dirty &&
+        {row && editable && !form.dirty && issuers.some(c => c.id === form.company_id) &&
           <Button disabled={busy} onClick={() => save('open')}>Als gestellt markieren</Button>}
         {form.status === 'open' && <Button disabled={busy} onClick={() => save('partial')}>Teilbezahlt</Button>}
         {['open', 'partial'].includes(form.status) && <Button variant="contained" disabled={busy} onClick={() => save('paid')}>Als bezahlt markieren</Button>}
-        {editable && <Button type="submit" variant="contained" disabled={busy || !form.customer_id || !form.company_id}>Entwurf speichern</Button>}
+        {editable && <Button type="submit" variant="contained" disabled={busy || !form.customer_id || !issuers.some(c => c.id === form.company_id)}>Entwurf speichern</Button>}
       </DialogActions>
     </Box>
   </Dialog>;
@@ -226,12 +226,30 @@ export default function Invoices() {
   }
   const [loading, setLoading] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [issuerError, setIssuerError] = useState(false);
+  const [issuersLoading, setIssuersLoading] = useState(true);
+  async function loadIssuers() {
+    setIssuersLoading(true);
+    setIssuerError(false);
+    try {
+      const { data } = await api.get('/invoice-issuers');
+      if (!Array.isArray(data)) throw new Error();
+      setIssuers(data);
+    } catch {
+      setIssuers([]);
+      setIssuerError(true);
+    } finally {
+      setIssuersLoading(false);
+    }
+  }
   async function load() {
     setFailed(false);
     setLoading(true);
     try {
-      const [invoices, clients, companies] = await Promise.all([api.get('/invoices'), api.get('/customers'), api.get('/invoice-issuers')]);
-      setIssuers(companies.data);
+      const invoicesRequest = api.get('/invoices');
+      const customersRequest = api.get('/customers');
+      loadIssuers();
+      const [invoices, clients] = await Promise.all([invoicesRequest, customersRequest]);
       setRows(invoices.data);
       setCustomers(clients.data);
     } catch {
@@ -251,9 +269,12 @@ export default function Invoices() {
   return <Stack spacing={3} sx={{ minWidth: 0 }}>
     <Stack direction="row" justifyContent="space-between" alignItems="center">
       <Typography variant="h5" fontWeight={600}>Rechnungen</Typography>
-      <Button variant="contained" color="success" startIcon={<Add />} disabled={loading || failed}
+      <Button variant="contained" color="success" startIcon={<Add />} disabled={loading || failed || issuerError || issuersLoading}
         onClick={() => setDialog({})}>Neue Rechnung</Button>
     </Stack>
+    {issuerError && <Alert severity="warning" action={<Button onClick={loadIssuers}>Erneut laden</Button>}>
+      Absenderfirmen konnten nicht geladen werden. Die Rechnungsliste bleibt verfügbar.
+    </Alert>}
     <Paper variant="outlined">
       <Stack direction={{ xs: 'column-reverse', lg: 'row' }} justifyContent="space-between" gap={2} sx={{ p: 2 }}>
         <Tabs variant="scrollable" allowScrollButtonsMobile value={tab} onChange={(_, value) => setTab(value)}>

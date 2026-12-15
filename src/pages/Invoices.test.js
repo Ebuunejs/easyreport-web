@@ -17,6 +17,17 @@ test('combines search terms and excludes drafts and paid invoices from overdue',
   expect(filterInvoices(rows, 'all', 'other')).toEqual([]);
 });
 
+test('keeps invoices visible when the issuer endpoint returns 404 and retries it separately', async () => {
+  api.get.mockResolvedValueOnce({ data: [row] }).mockResolvedValueOnce({ data: [] })
+    .mockRejectedValueOnce({ response: { status: 404 } }).mockResolvedValueOnce({ data: [{ id: 1, name: 'Firma' }] });
+  render(<Invoices />);
+  await screen.findByText('RE-00001');
+  expect(screen.getByText('Neue Rechnung').disabled).toBe(true);
+  fireEvent.click(await screen.findByText('Erneut laden'));
+  await waitFor(() => expect(screen.getByText('Neue Rechnung').disabled).toBe(false));
+  expect(api.get).toHaveBeenLastCalledWith('/invoice-issuers');
+});
+
 test('creates a draft from a customer and a line item', async () => {
   api.get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [{ id: 4, company_name: 'Muster AG' }] })
     .mockResolvedValueOnce({ data: [{ id: 1, name: 'Firma' }, { id: 2, name: 'Montage', subcontractor: 1 }] });
