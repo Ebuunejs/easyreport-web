@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useSearchParams } from 'react-router-dom';
 import { ThemeProvider, createTheme } from '@mui/material';
 import Invoices from './pages/Invoices';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -24,6 +24,17 @@ import SubcontractorProjects from './pages/SubcontractorProjects';
 import EmployeeDashboard from './pwa-employee/pages/EmployeeDashboard';
 import ProjectCosts from './pages/ProjectCosts';
 import OperatingCosts from './pages/OperatingCosts';
+
+function InvoicePage() {
+  const [params, setParams] = useSearchParams();
+  const filter = params.get('filter');
+  return <Invoices filter={filter} onFilter={value => {
+    const next = new URLSearchParams(params);
+    if (value === 'all') next.delete('filter');
+    else next.set('filter', value);
+    setParams(next, { replace: true });
+  }} />;
+}
 
 const RoleDashboard = () => {
   const { user, isManager } = useAuth();
@@ -90,7 +101,7 @@ const App = () => {
               } />
               <Route path="invoices" element={
                 <PrivateRoute roles={['admin', 'manager']}>
-                  <Invoices />
+                  <InvoicePage />
                 </PrivateRoute>
               } />
               <Route path="organization" element={<OrganizationManagement />} />

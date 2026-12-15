@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
+import InvoiceReminders from '../InvoiceReminders';
 import { 
   AppBar, 
   Box, 
@@ -447,6 +448,9 @@ const Layout = () => {
           overflowX: 'hidden'
         }}
       >
+        {['admin', 'manager'].includes(role) && (
+          <InvoiceReminders key={user.id} userId={user.id} dashboard={location.pathname === '/'} />
+        )}
         <Outlet />
       </Box>
     </Box>

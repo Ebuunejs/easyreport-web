@@ -11,6 +11,7 @@ import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import Search from '@mui/icons-material/Search';
 import { addDays, format, parseISO, isValid } from 'date-fns';
 import api from '../api/axios';
+import { invoiceChanged, needsReminder, nextDay, outstanding, reminderDate, today } from '../invoiceDates';
 
 const labels = { draft: 'Entwurf', open: 'Offen', partial: 'Teilbezahlt', paid: 'Bezahlt', late: 'Überfällig' };
 const colors = { draft: 'default', open: 'info', partial: 'warning', paid: 'success', late: 'error' };
@@ -19,13 +20,16 @@ const dateText = date => date.split('-').reverse().join('.');
 const money = cents => (cents / 100).toLocaleString('de-CH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const cents = value => Math.round(Number(value) * 100);
 const lineTotal = item => Math.floor((cents(item.quantity) * cents(item.price) + 50) / 100);
-const late = row => ['open', 'partial'].includes(row.status) && row.due_on < iso(new Date());
+const late = row => outstanding(row) && row.due_on < today();
 const blank = { description: '', quantity: 1, price: '' };
 
 export function filterInvoices(rows, tab, query) {
   const terms = query.toLowerCase().trim().split(/\s+/);
   return rows.filter(row => {
-    if (tab === 'late' ? !late(row) : tab !== 'all' && row.status !== tab) return false;
+    if (tab === 'reminders' && !needsReminder(row)) return false;
+    if (tab === 'outstanding' && !outstanding(row)) return false;
+    if (tab === 'late' && !late(row)) return false;
+    if (labels[tab] && tab !== 'late' && row.status !== tab) return false;
     const text = [row.number, row.customer_name, row.title, labels[row.status], dateText(row.issued_on),
       dateText(row.due_on), money(row.net_cents), money(row.gross_cents), ...row.items.map(i => i.description)]
       .join(' ').toLowerCase();
@@ -93,6 +97,7 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
       const payload = {
         company_id: form.company_id,
         customer_id: form.customer_id, issued_on: form.issued_on, due_on: form.due_on,
+        reminder_on: form.reminder_on || null,
         title: form.title, vat_basis_points: cents(form.vat),
         items: form.items.map(i => {
           if (i.type === 'discount') return { type: i.type, unit: i.unit, value: cents(i.value) };
@@ -138,6 +143,11 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
             {field('due_on', 'Fällig bis', 'date', { min: form.issued_on })}
             {field('vat', 'MWST (%)', 'number', { min: 0, max: 100, step: 0.01 })}
           </Stack>
+          <TextField type="date" size="small" label="Mahnung ab" disabled={!editable || busy}
+            value={form.reminder_on || ''} inputProps={{ min: nextDay(form.due_on) }} InputLabelProps={{ shrink: true }}
+            onChange={e => change({ reminder_on: e.target.value })}
+            helperText={form.reminder_on ? 'Interne Erinnerung bei ausstehender Zahlung.'
+              : 'Automatisch am Tag nach der Fälligkeit' + (form.due_on ? ' (' + dateText(nextDay(form.due_on)) + ')' : '')} />
           <Typography variant="h6">Positionen</Typography>
           {lines.map((item, index) => <Box key={index} sx={{ display: 'grid', alignItems: 'center', gap: 1,
             gridTemplateColumns: { xs: '1fr 1fr auto', md: '1fr 100px 155px 130px 40px' } }}>
@@ -269,12 +279,20 @@ function DeleteDraft({ row, close, removed }) {
   </Dialog>;
 }
 
-export default function Invoices() {
+export default function Invoices({ filter, onFilter } = {}) {
   const [rows, setRows] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [issuers, setIssuers] = useState([]);
-  const [tab, setTab] = useState('all');
+  const [localTab, setLocalTab] = useState('all');
+  const tab = onFilter ? filter || 'all' : localTab;
+  const setTab = onFilter || setLocalTab;
+  const [, setDay] = useState(today);
+  useEffect(() => {
+    const timer = setInterval(() => setDay(today()), 60000);
+    return () => clearInterval(timer);
+  }, []);
   const [query, setQuery] = useState('');
+  useEffect(() => { setQuery(''); }, [filter]);
   const [dialog, setDialog] = useState(null);
   const [menu, setMenu] = useState(null);
   const close = () => setDialog(null);
@@ -319,6 +337,7 @@ export default function Invoices() {
   useEffect(() => { load(); }, []);
   const visible = filterInvoices(rows, tab, query);
   function saved(record) {
+    window.dispatchEvent(new Event(invoiceChanged));
     setRows(current => [record, ...current.filter(r => r.id !== record.id)]
       .sort((a, b) => b.issued_on.localeCompare(a.issued_on) || b.id - a.id));
     if (!dialog.row) { setTab('all'); setQuery(''); }
@@ -336,7 +355,7 @@ export default function Invoices() {
     <Paper variant="outlined">
       <Stack direction={{ xs: 'column-reverse', lg: 'row' }} justifyContent="space-between" gap={2} sx={{ p: 2 }}>
         <Tabs variant="scrollable" allowScrollButtonsMobile value={tab} onChange={(_, value) => setTab(value)}>
-          {Object.entries({ all: 'Alle', ...labels, draft: 'Entwürfe' }).map(([value, label]) =>
+          {Object.entries({ all: 'Alle', outstanding: 'Ausstehend', reminders: 'Mahnungen', ...labels, draft: 'Entwürfe' }).map(([value, label]) =>
             <Tab key={value} value={value} label={label} sx={{ textTransform: 'none' }} />)}
         </Tabs>
         <TextField type="search" size="small" label="Rechnungen suchen" placeholder="Nummer, Kunde, Titel …"
@@ -358,7 +377,11 @@ export default function Invoices() {
                 <TableCell>{dateText(r.issued_on)}</TableCell>
                 <TableCell><Button sx={{ p: 0 }} onClick={() => setDialog({ row: r })}>{r.number}</Button></TableCell>
                 <TableCell><Chip size="small" color={colors[r.status]} label={labels[r.status]} /></TableCell>
-                <TableCell>{dateText(r.due_on)} {late(r) && <Chip size="small" color="error" label="Überfällig" />}</TableCell>
+                <TableCell>{dateText(r.due_on)} {late(r) && <Chip size="small" color="error" label="Überfällig" />}
+                  {outstanding(r) && <Typography display="block" variant="caption" color={needsReminder(r) ? 'error.main' : 'text.secondary'}>
+                    Mahnung ab {dateText(reminderDate(r))}
+                  </Typography>}
+                </TableCell>
                 <TableCell>{r.customer_name}</TableCell><TableCell>{r.title}</TableCell>
                 <TableCell align="right">{money(r.net_cents)}</TableCell>
                 <TableCell align="right" sx={{ fontWeight: 600 }}>{money(r.gross_cents)}</TableCell>
