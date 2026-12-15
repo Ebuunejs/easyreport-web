@@ -28,6 +28,29 @@ test('keeps invoices visible when the issuer endpoint returns 404 and retries it
   expect(api.get).toHaveBeenLastCalledWith('/invoice-issuers');
 });
 
+test('adds a percentage discount and conditional early payment terms', async () => {
+  api.get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: [{ id: 1, name: 'Firma' }] });
+  render(<Invoices />);
+  await screen.findByText(/Noch keine/);
+  fireEvent.click(screen.getByText('Neue Rechnung'));
+  fireEvent.change(screen.getByLabelText(/Einzelpreis/), { target: { value: '100' } });
+  const add = async name => {
+    fireEvent.click(screen.getByText('Position hinzufügen'));
+    fireEvent.click(await screen.findByRole('menuitem', { name }));
+  };
+  await add('Rabatt');
+  fireEvent.change(screen.getByLabelText(/Rabatt \(%\)/), { target: { value: '10' } });
+  expect(screen.getByText('97.30')).toBeTruthy();
+  await add('Skonto');
+  expect(screen.getByText('CHF 95.35')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText(/Frist in Tagen/), { target: { value: '31' } });
+  expect(screen.getByText(/Skontofrist/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText('Skonto entfernen'));
+  fireEvent.click(screen.getByLabelText('Rabatt entfernen'));
+  expect(screen.getByText('108.10')).toBeTruthy();
+});
+
 test('creates a draft from a customer and a line item', async () => {
   api.get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [{ id: 4, company_name: 'Muster AG' }] })
     .mockResolvedValueOnce({ data: [{ id: 1, name: 'Firma' }, { id: 2, name: 'Montage', subcontractor: 1 }] });

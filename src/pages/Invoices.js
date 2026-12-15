@@ -9,7 +9,7 @@ import ArrowDropDown from '@mui/icons-material/ArrowDropDown';
 import { Menu, MenuItem } from '@mui/material';
 import DeleteOutline from '@mui/icons-material/DeleteOutline';
 import Search from '@mui/icons-material/Search';
-import { addDays, format } from 'date-fns';
+import { addDays, format, parseISO, isValid } from 'date-fns';
 import api from '../api/axios';
 
 const labels = { draft: 'Entwurf', open: 'Offen', partial: 'Teilbezahlt', paid: 'Bezahlt', late: 'Überfällig' };
@@ -36,7 +36,11 @@ export function filterInvoices(rows, tab, query) {
 function InvoiceDialog({ row, customers, issuers, close, saved }) {
   const [form, setForm] = useState(() => row ? {
     ...row, vat: row.vat_basis_points / 100,
-    items: row.items.map(i => ({ ...i, price: i.price_cents / 100 }))
+    items: row.items.map(i => {
+      if (i.type === 'discount') return { ...i, value: i.value / 100 };
+      if (i.type === 'skonto') return { ...i, rate: i.rate / 100 };
+      return { ...i, price: i.price_cents / 100 };
+    })
   } : {
     issued_on: iso(new Date()), due_on: iso(addDays(new Date(), 30)), title: '',
     vat: 8.1, items: [blank], status: 'draft',
@@ -45,11 +49,30 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const editable = form.status === 'draft';
-  const net = form.items.reduce((sum, item) => sum + lineTotal(item), 0);
+  const [addAnchor, setAddAnchor] = useState(null);
+  const skonto = form.items.find(i => i.type === 'skonto');
+  const lines = form.items.filter(i => i.type !== 'skonto');
+  let net = 0;
+  let invalidDiscount = false;
+  const amounts = lines.map(item => {
+    const amount = item.type !== 'discount' ? lineTotal(item) : item.unit === 'percent'
+      ? -Math.round(net * cents(item.value) / 10000) : -cents(item.value);
+    if (item.type === 'discount' && (!net || -amount > net)) invalidDiscount = true;
+    net += amount;
+    return amount;
+  });
   const tax = Math.round(net * cents(form.vat) / 10000);
   const gross = editable ? Math.round((net + tax) / 5) * 5 : form.gross_cents;
   const rounding = gross - net - tax;
+  const until = skonto && addDays(parseISO(form.issued_on), Number(skonto.days));
+  const deadline = until && isValid(until) ? iso(until) : '';
+  const payable = skonto && Math.round(gross * (10000 - cents(skonto.rate)) / 50000) * 5;
+  const invalidSkonto = skonto && (!deadline || deadline > form.due_on || payable <= 0 || payable >= gross);
   const change = patch => setForm({ ...form, ...patch, dirty: true });
+  function addItem(item) {
+    change({ items: [...lines, item, ...(skonto ? [skonto] : [])] });
+    setAddAnchor(null);
+  }
   const options = row ? [{ id: row.customer_id, company_name: row.customer_name },
     ...customers.filter(c => c.id !== row.customer_id)] : customers;
   const field = (key, label, type = 'text', limits = {}, item = form, index) => (
@@ -63,7 +86,7 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
   );
 
   async function save(status) {
-    if (busy) return;
+    if (busy || invalidDiscount || invalidSkonto) return;
     setBusy(true);
     setError('');
     try {
@@ -71,7 +94,11 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
         company_id: form.company_id,
         customer_id: form.customer_id, issued_on: form.issued_on, due_on: form.due_on,
         title: form.title, vat_basis_points: cents(form.vat),
-        items: form.items.map(i => ({ description: i.description.trim(), quantity: Number(i.quantity), price_cents: cents(i.price) }))
+        items: form.items.map(i => {
+          if (i.type === 'discount') return { type: i.type, unit: i.unit, value: cents(i.value) };
+          if (i.type === 'skonto') return { type: i.type, rate: cents(i.rate), days: Number(i.days) };
+          return { description: i.description.trim(), quantity: Number(i.quantity), price_cents: cents(i.price) };
+        })
       };
       const url = '/invoices/' + row?.id;
       const result = status ? await api.patch(url, { status })
@@ -112,19 +139,40 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
             {field('vat', 'MWST (%)', 'number', { min: 0, max: 100, step: 0.01 })}
           </Stack>
           <Typography variant="h6">Positionen</Typography>
-          {form.items.map((item, index) => <Box key={index} sx={{ display: 'grid', alignItems: 'center', gap: 1,
+          {lines.map((item, index) => <Box key={index} sx={{ display: 'grid', alignItems: 'center', gap: 1,
             gridTemplateColumns: { xs: '1fr 1fr auto', md: '1fr 100px 155px 130px 40px' } }}>
+            {item.type === 'discount' ? <>
+              <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
+                <Typography fontWeight={600}>Rabatt</Typography>
+                <Typography variant="caption" color="text.secondary">Auf die bisherige Nettosumme</Typography>
+              </Box>
+              <TextField select size="small" label="Einheit" disabled={!editable || busy} value={item.unit}
+                onChange={e => change({ items: form.items.map((line, n) => n === index ? { ...line, unit: e.target.value } : line) })}>
+                <MenuItem value="percent">%</MenuItem><MenuItem value="chf">CHF</MenuItem>
+              </TextField>
+              {field('value', item.unit === 'percent' ? 'Rabatt (%)' : 'Rabatt (CHF)', 'number',
+                { min: 0.01, max: item.unit === 'percent' ? 100 : 1000000000, step: 0.01 }, item, index)}
+            </> : <>
             <Box sx={{ gridColumn: { xs: '1 / -1', md: 'auto' } }}>
               {field('description', 'Beschreibung', 'text', { maxLength: 1000, pattern: '.*\\S.*' }, item, index)}
             </Box>
             {field('quantity', 'Menge', 'number', { min: 0.01, max: 100000, step: 0.01 }, item, index)}
             {field('price', 'Einzelpreis (CHF)', 'number', { min: 0, max: 1000000, step: 0.01 }, item, index)}
-            <Typography align="right">{money(lineTotal(item))}</Typography>
-            {editable && <IconButton aria-label="Position entfernen" disabled={busy || form.items.length === 1}
+            </>}
+            <Typography align="right">{money(amounts[index])}</Typography>
+            {editable && <IconButton aria-label={item.type === 'discount' ? 'Rabatt entfernen' : 'Position entfernen'}
+              disabled={busy || (index === 0 && (lines.length === 1 || lines[1]?.type === 'discount'))}
               onClick={() => change({ items: form.items.filter((_, n) => n !== index) })}><DeleteOutline /></IconButton>}
           </Box>)}
           {editable && <Button sx={{ alignSelf: 'start' }} disabled={busy || form.items.length >= 100}
-            startIcon={<Add />} onClick={() => change({ items: [...form.items, blank] })}>Position hinzufügen</Button>}
+            startIcon={<Add />} endIcon={<ArrowDropDown />} aria-haspopup="menu"
+            onClick={event => setAddAnchor(event.currentTarget)}>Position hinzufügen</Button>}
+          <Menu open={!!addAnchor} anchorEl={addAnchor} onClose={() => setAddAnchor(null)}>
+            <MenuItem onClick={() => addItem(blank)}>Position</MenuItem>
+            <MenuItem onClick={() => addItem({ type: 'discount', unit: 'percent', value: '' })}>Rabatt</MenuItem>
+            <MenuItem disabled={!!skonto} onClick={() => addItem({ type: 'skonto', rate: 2, days: 10 })}>Skonto</MenuItem>
+          </Menu>
+          {invalidDiscount && <Alert severity="warning">Der Rabatt benötigt eine positive Zwischensumme und darf diese nicht übersteigen.</Alert>}
           <Box sx={{ alignSelf: 'end', width: '100%', maxWidth: 320, fontVariantNumeric: 'tabular-nums' }}>
             {[['Netto', net], ['MWST', tax], ...(rounding ? [['Rundung', rounding]] : []), ['Total CHF', gross]].map(([name, value]) =>
               <Stack key={name} direction="row" justifyContent="space-between" sx={{ py: 0.6,
@@ -132,6 +180,16 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
                 <span>{name}</span><span>{money(value)}</span>
               </Stack>)}
           </Box>
+          {skonto && <Stack spacing={2} sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}>
+            <Stack direction="row" spacing={1}>
+              {field('rate', 'Skonto (%)', 'number', { min: 0.01, max: 99.99, step: 0.01 }, skonto, lines.length)}
+              {field('days', 'Frist in Tagen', 'number', { min: 1, max: 365, step: 1 }, skonto, lines.length)}
+              {editable && <IconButton aria-label="Skonto entfernen" disabled={busy} onClick={() => change({ items: lines })}><DeleteOutline /></IconButton>}
+            </Stack>
+            {invalidSkonto ? <Alert severity="warning">{deadline > form.due_on
+              ? 'Die Skontofrist darf nicht nach der Fälligkeit enden.' : 'Bitte Betrag und Skontosatz prüfen.'}</Alert>
+              : <Typography>Bei Zahlung bis {dateText(deadline)} mit Skonto zahlen Sie <strong>CHF {money(payable)}</strong>. Der QR-Code enthält den regulären Betrag.</Typography>}
+          </Stack>}
           {error && <Alert severity="error">{error}</Alert>}
         </Stack>
       </DialogContent>
@@ -141,7 +199,7 @@ function InvoiceDialog({ row, customers, issuers, close, saved }) {
           <Button disabled={busy} onClick={() => save('open')}>Als gestellt markieren</Button>}
         {form.status === 'open' && <Button disabled={busy} onClick={() => save('partial')}>Teilbezahlt</Button>}
         {['open', 'partial'].includes(form.status) && <Button variant="contained" disabled={busy} onClick={() => save('paid')}>Als bezahlt markieren</Button>}
-        {editable && <Button type="submit" variant="contained" disabled={busy || !form.customer_id || !issuers.some(c => c.id === form.company_id)}>Entwurf speichern</Button>}
+        {editable && <Button type="submit" variant="contained" disabled={busy || invalidDiscount || !!invalidSkonto || !form.customer_id || !issuers.some(c => c.id === form.company_id)}>Entwurf speichern</Button>}
       </DialogActions>
     </Box>
   </Dialog>;
