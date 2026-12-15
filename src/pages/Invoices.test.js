@@ -18,19 +18,22 @@ test('combines search terms and excludes drafts and paid invoices from overdue',
 });
 
 test('creates a draft from a customer and a line item', async () => {
-  api.get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [{ id: 4, company_name: 'Muster AG' }] });
+  api.get.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [{ id: 4, company_name: 'Muster AG' }] })
+    .mockResolvedValueOnce({ data: [{ id: 1, name: 'Firma' }, { id: 2, name: 'Montage', subcontractor: 1 }] });
   api.post.mockResolvedValue({ data: row });
   render(<Invoices />);
   await screen.findByText(/Noch keine/);
   fireEvent.click(screen.getByText('Neue Rechnung'));
-  fireEvent.mouseDown(screen.getByRole('combobox'));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Absenderfirma/ }));
+  fireEvent.click(await screen.findByText(/Montage · Subunternehmen/));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Kunde/ }));
   fireEvent.click(await screen.findByRole('option'));
   fireEvent.change(screen.getByLabelText(/Beschreibung/), { target: { value: 'Montage' } });
   fireEvent.change(screen.getByLabelText(/Einzelpreis/), { target: { value: '100' } });
   expect(screen.getByText('108.10')).toBeTruthy();
   fireEvent.click(screen.getByText('Entwurf speichern'));
   await waitFor(() => expect(api.post).toHaveBeenCalledWith('/invoices', expect.objectContaining({
-    customer_id: 4, vat_basis_points: 810, items: [{ description: 'Montage', price_cents: 10000, quantity: 1 }]
+    company_id: 2, customer_id: 4, vat_basis_points: 810, items: [{ description: 'Montage', price_cents: 10000, quantity: 1 }]
   })));
   await screen.findByText('RE-00001');
 });
@@ -38,13 +41,17 @@ test('creates a draft from a customer and a line item', async () => {
 test('previews an invoice and removes the draft only after confirmation', async () => {
   api.get.mockResolvedValueOnce({ data: [{ ...row, vat_basis_points: 810,
     items: [{ description: 'Montage', quantity: 1, price_cents: 10000 }] }] })
-    .mockResolvedValueOnce({ data: [] });
+    .mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [] })
+    .mockResolvedValueOnce({ data: new Blob(['%PDF']) });
+  URL.createObjectURL = jest.fn(() => 'blob:test');
+  URL.revokeObjectURL = jest.fn();
   api.delete.mockResolvedValue({});
   render(<Invoices />);
   const actions = () => screen.findByRole('button', { name: 'Aktionen für RE-00001' });
   fireEvent.click(await actions());
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Vorschau' }));
-  await screen.findByText('Montage');
+  await screen.findByTitle('Rechnung als PDF');
+  expect(api.get).toHaveBeenCalledWith('/invoices/1/pdf', { responseType: 'blob' });
   fireEvent.click(screen.getByText('Schliessen'));
   fireEvent.click(await actions());
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Löschen' }));

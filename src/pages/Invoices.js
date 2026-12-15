@@ -33,19 +33,22 @@ export function filterInvoices(rows, tab, query) {
   });
 }
 
-function InvoiceDialog({ row, customers, close, saved }) {
+function InvoiceDialog({ row, customers, issuers, close, saved }) {
   const [form, setForm] = useState(() => row ? {
     ...row, vat: row.vat_basis_points / 100,
     items: row.items.map(i => ({ ...i, price: i.price_cents / 100 }))
   } : {
     issued_on: iso(new Date()), due_on: iso(addDays(new Date(), 30)), title: '',
-    vat: 8.1, items: [blank], status: 'draft'
+    vat: 8.1, items: [blank], status: 'draft',
+    company_id: issuers.length === 1 ? issuers[0].id : ''
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const editable = form.status === 'draft';
   const net = form.items.reduce((sum, item) => sum + lineTotal(item), 0);
   const tax = Math.round(net * cents(form.vat) / 10000);
+  const gross = editable ? Math.round((net + tax) / 5) * 5 : form.gross_cents;
+  const rounding = gross - net - tax;
   const change = patch => setForm({ ...form, ...patch, dirty: true });
   const options = row ? [{ id: row.customer_id, company_name: row.customer_name },
     ...customers.filter(c => c.id !== row.customer_id)] : customers;
@@ -65,6 +68,7 @@ function InvoiceDialog({ row, customers, close, saved }) {
     setError('');
     try {
       const payload = {
+        company_id: form.company_id,
         customer_id: form.customer_id, issued_on: form.issued_on, due_on: form.due_on,
         title: form.title, vat_basis_points: cents(form.vat),
         items: form.items.map(i => ({ description: i.description.trim(), quantity: Number(i.quantity), price_cents: cents(i.price) }))
@@ -75,7 +79,7 @@ function InvoiceDialog({ row, customers, close, saved }) {
       saved(result.data);
     } catch (e) {
       setError(e.response?.status === 409 ? 'Der Status hat sich geändert. Bitte die Seite neu laden.'
-        : 'Speichern fehlgeschlagen. Bitte Kunde, Datum und Positionen prüfen.');
+        : e.response?.data?.message || 'Speichern fehlgeschlagen. Bitte Kunde, Datum und Positionen prüfen.');
       setBusy(false);
     }
   }
@@ -86,6 +90,14 @@ function InvoiceDialog({ row, customers, close, saved }) {
       <DialogContent dividers>
         <Stack spacing={3}>
           {editable && !customers.length && <Alert severity="info">Bitte zuerst unter „Kunden“ einen Kunden anlegen.</Alert>}
+          {editable && !issuers.length && <Alert severity="info">Bitte unter „Firmen“ eine aktive Firma anlegen.</Alert>}
+          {!editable && form.issuer_name ? <TextField label="Absenderfirma" value={form.issuer_name} disabled size="small" /> :
+          <TextField select required fullWidth size="small" label="Absenderfirma" disabled={!editable || busy}
+            value={form.company_id ?? ''} onChange={e => change({ company_id: e.target.value })}>
+            {issuers.map(c => <MenuItem key={c.id} value={c.id}>
+              {c.name} · {c.subcontractor ? 'Subunternehmen' : 'Hauptfirma'}
+            </MenuItem>)}
+          </TextField>}
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
             <Autocomplete fullWidth size="small" options={options} disabled={!editable || busy}
               value={options.find(c => c.id === form.customer_id) || null}
@@ -114,9 +126,9 @@ function InvoiceDialog({ row, customers, close, saved }) {
           {editable && <Button sx={{ alignSelf: 'start' }} disabled={busy || form.items.length >= 100}
             startIcon={<Add />} onClick={() => change({ items: [...form.items, blank] })}>Position hinzufügen</Button>}
           <Box sx={{ alignSelf: 'end', width: '100%', maxWidth: 320, fontVariantNumeric: 'tabular-nums' }}>
-            {[['Netto', net], ['MWST', tax], ['Total CHF', net + tax]].map(([name, value], i) =>
+            {[['Netto', net], ['MWST', tax], ...(rounding ? [['Rundung', rounding]] : []), ['Total CHF', gross]].map(([name, value]) =>
               <Stack key={name} direction="row" justifyContent="space-between" sx={{ py: 0.6,
-                borderTop: i === 2 ? 1 : 0, borderColor: 'divider', fontWeight: i === 2 ? 700 : 400 }}>
+                borderTop: name === 'Total CHF' ? 1 : 0, borderColor: 'divider', fontWeight: name === 'Total CHF' ? 700 : 400 }}>
                 <span>{name}</span><span>{money(value)}</span>
               </Stack>)}
           </Box>
@@ -129,47 +141,46 @@ function InvoiceDialog({ row, customers, close, saved }) {
           <Button disabled={busy} onClick={() => save('open')}>Als gestellt markieren</Button>}
         {form.status === 'open' && <Button disabled={busy} onClick={() => save('partial')}>Teilbezahlt</Button>}
         {['open', 'partial'].includes(form.status) && <Button variant="contained" disabled={busy} onClick={() => save('paid')}>Als bezahlt markieren</Button>}
-        {editable && <Button type="submit" variant="contained" disabled={busy || !form.customer_id}>Entwurf speichern</Button>}
+        {editable && <Button type="submit" variant="contained" disabled={busy || !form.customer_id || !form.company_id}>Entwurf speichern</Button>}
       </DialogActions>
     </Box>
   </Dialog>;
 }
 
 function Preview({ row, close }) {
-  return <Dialog open fullWidth maxWidth="md" onClose={close}>
-    <DialogTitle>Vorschau · {labels[row.status]}</DialogTitle>
-    <DialogContent dividers>
-      <Stack spacing={2} sx={{ p: { sm: 3 }, fontVariantNumeric: 'tabular-nums' }}>
-        <Typography variant="h5" fontWeight={700}>Rechnung {row.number}</Typography>
-        <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between">
-          <Typography fontWeight={600}>{row.customer_name}</Typography>
-          <Box>Rechnungsdatum {dateText(row.issued_on)}<br />Fällig bis {dateText(row.due_on)}</Box>
-        </Stack>
-        {row.title && <Typography variant="h6">{row.title}</Typography>}
-        <TableContainer>
-          <Table size="small">
-            <TableHead><TableRow>
-              <TableCell>Beschreibung</TableCell><TableCell align="right">Menge</TableCell>
-              <TableCell align="right">Einzelpreis</TableCell><TableCell align="right">Betrag CHF</TableCell>
-            </TableRow></TableHead>
-            <TableBody>
-              {row.items.map((item, index) => <TableRow key={index}>
-                <TableCell sx={{ overflowWrap: 'anywhere' }}>{item.description}</TableCell>
-                <TableCell align="right">{item.quantity}</TableCell>
-                <TableCell align="right">{money(item.price_cents)}</TableCell>
-                <TableCell align="right">{money(lineTotal({ quantity: item.quantity, price: item.price_cents / 100 }))}</TableCell>
-              </TableRow>)}
-            </TableBody>
-          </Table>
-        </TableContainer>
-        <Stack alignItems="flex-end" spacing={1}>
-          <span>Netto CHF {money(row.net_cents)}</span>
-          <span>MWST ({row.vat_basis_points / 100} %) CHF {money(row.gross_cents - row.net_cents)}</span>
-          <Typography variant="h6">Total CHF {money(row.gross_cents)}</Typography>
-        </Stack>
-      </Stack>
+  const [url, setUrl] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    let objectUrl;
+    api.get('/invoices/' + row.id + '/pdf', { responseType: 'blob' }).then(({ data }) => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(data);
+      setUrl(objectUrl);
+    }).catch(async e => {
+      let message = 'PDF konnte nicht geladen werden.';
+      try {
+        const payload = JSON.parse(await e.response.data.text());
+        if (e.response.status === 422) message = payload.message;
+      } catch { /* Netzwerkfehler */ }
+      if (active) setError(message);
+    });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [row.id]);
+  return <Dialog open fullWidth maxWidth="lg" onClose={close}>
+    <DialogTitle>Vorschau · {row.number} · {labels[row.status]}</DialogTitle>
+    <DialogContent dividers sx={{ p: 0 }}>
+      {error ? <Alert severity="warning">{error}</Alert> : url ?
+        <Box component="iframe" title="Rechnung als PDF" src={url} sx={{ width: '100%', height: '72vh', display: 'block', border: 0 }} />
+        : <LinearProgress />}
     </DialogContent>
-    <DialogActions><Button onClick={close}>Schliessen</Button></DialogActions>
+    <DialogActions>
+      <Button onClick={close}>Schliessen</Button>
+      {url && <Button variant="contained" href={url} download={row.number + '.pdf'}>PDF herunterladen</Button>}
+    </DialogActions>
   </Dialog>;
 }
 
@@ -203,6 +214,7 @@ function DeleteDraft({ row, close, removed }) {
 export default function Invoices() {
   const [rows, setRows] = useState([]);
   const [customers, setCustomers] = useState([]);
+  const [issuers, setIssuers] = useState([]);
   const [tab, setTab] = useState('all');
   const [query, setQuery] = useState('');
   const [dialog, setDialog] = useState(null);
@@ -218,7 +230,8 @@ export default function Invoices() {
     setFailed(false);
     setLoading(true);
     try {
-      const [invoices, clients] = await Promise.all([api.get('/invoices'), api.get('/customers')]);
+      const [invoices, clients, companies] = await Promise.all([api.get('/invoices'), api.get('/customers'), api.get('/invoice-issuers')]);
+      setIssuers(companies.data);
       setRows(invoices.data);
       setCustomers(clients.data);
     } catch {
@@ -296,6 +309,6 @@ export default function Invoices() {
         setRows(current => current.filter(r => r.id !== id));
         close();
       }} />
-      : <InvoiceDialog row={dialog.row} customers={customers} close={close} saved={saved} />)}
+      : <InvoiceDialog row={dialog.row} customers={customers} issuers={issuers} close={close} saved={saved} />)}
   </Stack>;
 }

@@ -61,6 +61,23 @@ const getApiOrigin = () => {
   }
 };
 
+const billingFields = {
+  bank_name: 'Bankname', account_holder: 'Kontoinhaber (standardmässig Firmenname)',
+  iban: 'IBAN (CH oder LI)', bic: 'BIC / SWIFT', vat_number: 'MWST-Nummer',
+  invoice_contact: 'Ansprechperson auf Rechnungen'
+};
+
+function BillingFields({ company, onChange }) {
+  return <>
+    <Typography variant="subtitle1" fontWeight={600}>Bankdaten und Rechnungen</Typography>
+    <Typography variant="body2" color="text.secondary">
+      Für den QR-Zahlteil werden die Firmenadresse und eine normale IBAN verwendet.
+    </Typography>
+    {Object.entries(billingFields).map(([name, label]) =>
+      <TextField key={name} fullWidth name={name} label={label} value={company?.[name] || ''} onChange={onChange} />)}
+  </>;
+}
+
 const resolveLogoUrl = (logo) => {
   if (!logo || typeof logo !== 'string') return null;
 
@@ -238,7 +255,7 @@ const Companies = () => {
       handleCloseDialog();
       fetchCompanies();
     } catch (error) {
-      setSnackbar({ open: true, message: 'Fehler beim Hinzufügen.', severity: 'error' });
+      setSnackbar({ open: true, message: error.response?.data?.errors?.iban?.[0] || error.response?.data?.errors?.bic?.[0] || 'Fehler beim Hinzufügen.', severity: 'error' });
     }
   };
 
@@ -287,7 +304,7 @@ const Companies = () => {
     try {
       const formData = new FormData();
 
-      ['name', 'address', 'zip', 'city', 'email', 'phone', 'website', 'token', 'status', 'subcontractor'].forEach((key) => {
+      ['name', 'address', 'zip', 'city', 'email', 'phone', 'website', 'token', 'status', 'subcontractor', ...Object.keys(billingFields)].forEach((key) => {
         const value = editCompany[key];
         if (key === 'status') {
           formData.append('status', value ? '1' : '0');
@@ -313,7 +330,7 @@ const Companies = () => {
       setEditCompany(null);
       fetchCompanies();
     } catch (error) {
-      setSnackbar({ open: true, message: 'Fehler beim Bearbeiten.', severity: 'error' });
+      setSnackbar({ open: true, message: error.response?.data?.errors?.iban?.[0] || error.response?.data?.errors?.bic?.[0] || 'Fehler beim Bearbeiten.', severity: 'error' });
     }
   };
 
@@ -602,6 +619,7 @@ const Companies = () => {
             <TextField name="name" label="Name" value={newCompany.name} onChange={handleInputChange} fullWidth required />
             <TextField name="email" label="E-Mail" value={newCompany.email} onChange={handleInputChange} fullWidth />
             <TextField name="website" label="WWW" value={newCompany.website} onChange={handleInputChange} fullWidth />
+            <BillingFields company={newCompany} onChange={handleInputChange} />
             <TextField name="phone" label="Telefon" value={newCompany.phone} onChange={handleInputChange} fullWidth />
             <TextField name="address" label="Adresse" value={newCompany.address} onChange={handleInputChange} fullWidth />
             <Box sx={{ display: 'flex', gap: 2 }}>
@@ -690,6 +708,7 @@ const Companies = () => {
             <TextField name="name" label="Name" value={editCompany?.name || ''} onChange={handleEditInputChange} fullWidth required />
             <TextField name="email" label="E-Mail" value={editCompany?.email || ''} onChange={handleEditInputChange} fullWidth />
             <TextField name="website" label="WWW" value={editCompany?.website || ''} onChange={handleEditInputChange} fullWidth />
+            <BillingFields company={editCompany} onChange={handleEditInputChange} />
             <TextField name="phone" label="Telefon" value={editCompany?.phone || ''} onChange={handleEditInputChange} fullWidth />
             <TextField name="address" label="Adresse" value={editCompany?.address || ''} onChange={handleEditInputChange} fullWidth />
             <Box sx={{ display: 'flex', gap: 2 }}>
