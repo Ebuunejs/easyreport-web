@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import InvoiceReminders from '../InvoiceReminders';
+import DashboardHeader from '../DashboardHeader';
 import { 
   AppBar, 
   Box, 
@@ -21,7 +22,6 @@ import {
   useMediaQuery,
   useTheme,
   Chip,
-  Tooltip,
   Collapse
 } from '@mui/material';
 import {
@@ -444,14 +444,18 @@ const Layout = () => {
           flexGrow: 1, 
           p: { xs: 1.5, sm: 3 }, 
           width: { sm: `calc(100% - ${drawerWidth}px)` },
-          marginTop: { xs: '91px', sm: '68px' }, // Angepasster Abstand für die neue Höhe
+          marginTop: { xs: location.pathname === '/' ? '110px' : '91px', sm: '68px' },
+          ...(location.pathname === '/' && { bgcolor: '#f4f7fa', minHeight: 'calc(100vh - 68px)' }),
           overflowX: 'hidden'
         }}
       >
-        {['admin', 'manager'].includes(role) && (
-          <InvoiceReminders key={user.id} userId={user.id} dashboard={location.pathname === '/'} />
-        )}
-        <Outlet />
+        <Box sx={location.pathname === '/' ? { maxWidth: 1540, mx: 'auto', containerType: 'inline-size', color: '#172f47' } : {}}>
+          {location.pathname === '/' && <DashboardHeader role={role} />}
+          {['admin', 'manager'].includes(role) && (
+            <InvoiceReminders key={user.id} userId={user.id} dashboard={location.pathname === '/'} />
+          )}
+          <Outlet />
+        </Box>
       </Box>
     </Box>
   );

@@ -9,16 +9,17 @@ import api, { getTenantSlug } from '../api/axios';
 import { invoiceChanged, needsReminder, outstanding, reminderDate, today } from '../invoiceDates';
 
 function Summary({ title, count, detail, filter, color, icon }) {
-  return <Paper variant="outlined" sx={{ borderRadius: 3, minWidth: 0 }}>
+  return <Paper variant="outlined" sx={{ borderRadius: '14px', minWidth: 0, borderColor: '#dfe7ee', overflow: 'hidden' }}>
     <ButtonBase component={Link} to={'/invoices?filter=' + filter}
-      sx={{ width: '100%', p: 2, gap: 2, textAlign: 'left', justifyContent: 'start', borderRadius: 3 }}>
-      <Box sx={{ p: 1.5, borderRadius: 2, bgcolor: color + '14', color, display: 'flex' }}>{icon}</Box>
+      sx={{ width: '100%', p: 1.75, gap: 1.5, textAlign: 'left', justifyContent: 'start', color: '#172f47',
+        '&:hover, &:focus-visible': { bgcolor: color + '0d' } }}>
+      <Box sx={{ p: 1.2, borderRadius: 2.5, bgcolor: color + '14', color, display: 'flex' }}>{icon}</Box>
       <Box sx={{ flex: 1, minWidth: 0 }}>
-        <Typography component="span" fontWeight={600}>{title}</Typography>
-        <Typography variant="h4" fontWeight={800} color={color}>{count ?? '–'}</Typography>
-        <Typography variant="body2" color="text.secondary" noWrap>{detail}</Typography>
+        <Typography component="div" fontSize={15} fontWeight={700}>{title}</Typography>
+        <Typography fontSize={13} color="text.secondary">{detail}</Typography>
       </Box>
-      <ArrowForward color="action" />
+      <Typography component="span" fontSize={26} fontWeight={700} color={color}>{count ?? '–'}</Typography>
+      <ArrowForward fontSize="small" sx={{ color }} />
     </ButtonBase>
   </Paper>;
 }
@@ -80,15 +81,16 @@ export default function InvoiceReminders({ userId, dashboard }) {
   }
   if (!dashboard && !show) return null;
   const partial = rows?.filter(r => r.status === 'partial').length;
-  return <Stack spacing={2} sx={{ mb: 3 }}>
+  return <Stack spacing={2} sx={{ mb: 2 }}>
     {show && <Alert severity="warning" action={<IconButton size="small" aria-label="Für heute ausblenden" onClick={dismiss}><Close /></IconButton>}>
       <Typography fontWeight={700}>{pending.length === 1 ? 'Eine Mahnung ist fällig' : pending.length + ' Mahnungen sind fällig'}</Typography>
       {pending[0].number} · {pending[0].customer_name} · Zahlungsziel {pending[0].due_on.split('-').reverse().join('.')}
       <Button component={Link} to="/invoices?filter=reminders" size="small" color="inherit" sx={{ ml: 1 }}>Mahnungen prüfen</Button>
     </Alert>}
-    {dashboard && <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
+    {dashboard && <Box sx={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(100%,320px),1fr))', gap: 2 }}>
       <Summary title="Offene Rechnungen" count={rows?.length} filter="outstanding" color="#2359a6"
-        icon={<ReceiptLongOutlined />} detail={!rows ? 'Wird geladen …' : partial ? partial + ' davon teilbezahlt' : 'Alle ausstehenden Rechnungen'} />
+        icon={<ReceiptLongOutlined />} detail={!rows ? 'Wird geladen …' : partial ? partial + ' davon teilbezahlt' : rows.length
+          ? 'Nächstes Zahlungsziel ' + rows[0].due_on.split('-').reverse().join('.') : 'Keine offenen Rechnungen'} />
       <Summary title="Mahnungen" count={rows && due.length} filter="reminders" color={due.length ? '#b54708' : '#267055'}
         icon={<NotificationsActiveOutlined />} detail={!rows ? 'Wird geladen …' : due.length
           ? 'Älteste Frist am ' + reminderDate(due[0]).split('-').reverse().join('.') : 'Keine Mahnung fällig'} />

@@ -8,7 +8,6 @@ import Login from './pages/Login';
 import RegisterCompany from './pages/RegisterCompany';
 import Dashboard from './pages/Dashboard';
 import Customers from './pages/Customers';
-import ManagerDashboard from './pages/ManagerDashboard';
 import Employees from './pages/Employees';
 import EmployeeDetail from './pages/EmployeeDetail';
 import OrganizationManagement from './pages/OrganizationManagement';
@@ -37,10 +36,8 @@ function InvoicePage() {
 }
 
 const RoleDashboard = () => {
-  const { user, isManager } = useAuth();
-  console.log('[RoleDashboard] user.role =', user?.role);
-  if (isManager()) return <ManagerDashboard />;
-  return <Dashboard />;
+  const { isManager, isAdmin, hasProfitModule } = useAuth();
+  return <Dashboard manager={isManager()} finance={isAdmin() && hasProfitModule()} />;
 };
 
 const theme = createTheme({
